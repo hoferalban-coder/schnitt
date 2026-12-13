@@ -1,9 +1,12 @@
 // Service Worker: macht die App offline nutzbar (auch die 32-MB-Engine wird nur einmal geladen).
 const CACHE = 'schnitt-v3';
-const SHELL = ['./', './index.html', './style.css', './app.js', './engine.js', './preview.js', './thumbs.js', './icons.js', './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png'];
+const V = '?v=3'; // gleich wie in index.html und den Importen
+const SHELL = ['./', './index.html', './style.css' + V, './app.js' + V, './engine.js' + V, './preview.js' + V, './thumbs.js' + V, './icons.js' + V, './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE)
+    .then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' }))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -29,7 +32,9 @@ self.addEventListener('fetch', (e) => {
       return res;
     }
     try {
-      const res = await fetch(req);
+      // immer beim Server nachfragen (sonst liefert der Browser-Cache bis zu 10 Min. alte Dateien)
+      const fresh = req.mode === 'navigate' ? new Request(req.url, { cache: 'no-cache' }) : new Request(req, { cache: 'no-cache' });
+      const res = await fetch(fresh);
       if (res.ok) cache.put(req, res.clone());
       return res;
     } catch (_) {

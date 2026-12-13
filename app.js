@@ -1,8 +1,9 @@
 // app.js – Schnitt-App im Stil klassischer Handy-Schnittprogramme
-import * as engine from './engine.js';
-import * as thumbs from './thumbs.js';
-import { Preview } from './preview.js';
-import { icon } from './icons.js';
+// Versionsnummer (?v=…) in allen Importen, in index.html und sw.js gleich halten → nie alte und neue Dateien gemischt.
+import * as engine from './engine.js?v=3';
+import * as thumbs from './thumbs.js?v=3';
+import { Preview } from './preview.js?v=3';
+import { icon } from './icons.js?v=3';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));

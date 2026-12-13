@@ -2,7 +2,7 @@
 // Pro Clip eine Ebene (<video> oder <img>); bei Übergängen sind zwei Ebenen gleichzeitig sichtbar.
 // Lautstärke über Web Audio (funktioniert auch am iPhone).
 
-import { timeline, isImage, LOOKS, ZOOM_AMOUNT, fadeDurations } from './engine.js';
+import { timeline, isImage, LOOKS, ZOOM_AMOUNT, fadeDurations } from './engine.js?v=3';
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
