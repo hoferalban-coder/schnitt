@@ -25,6 +25,13 @@ const P = {
   check: '<path d="M20 6 9 17l-5-5"/>',
   zoomIn: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M8 11h6M11 8v6"/>',
   zoomOut: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M8 11h6"/>',
+  photo: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="9.5" r="1.8"/><path d="m21 15.5-4.8-4.8L6 20"/>',
+  media: '<rect x="2.5" y="5" width="13" height="11" rx="2"/><path d="M8 19.5h11.5a2 2 0 0 0 2-2V9"/><path d="m8 8.2 4 2.3-4 2.3z" fill="currentColor" stroke="none"/>',
+  trans: '<path d="M4 5h6v14H4zM14 5h6v14h-6z"/><path d="m10.5 12 3 0" /><path d="m12 10.5 1.5 1.5-1.5 1.5"/>',
+  join: '<path d="M5 12h14"/><path d="M9 8l-4 4 4 4M15 8l4 4-4 4"/>',
+  filter: '<circle cx="9" cy="9" r="5.5"/><circle cx="15" cy="9" r="5.5"/><circle cx="12" cy="15" r="5.5"/>',
+  effect: '<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="2.5"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
 };
 
 export function icon(name, size = 24) {

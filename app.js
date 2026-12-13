@@ -10,7 +10,7 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 // ---------- Zustand ----------
 
 const S = {
-  clips: [],      // {id, url, start, end, speed, volume, bright, contrast, sat}
+  clips: [],      // {id, url, kind, start, end, speed, volume, bright, contrast, sat, look, motion, fadeIn, fadeOut, trans}
   sounds: [],     // {id, url, srcStart, srcEnd, at, volume, fade}
   format: 'original',
   fit: 'cover',
@@ -26,14 +26,14 @@ const FORMATS = [
   ['original', 'Original'], ['9:16', '9:16'], ['16:9', '16:9'], ['1:1', '1:1'], ['4:5', '4:5'],
 ];
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
+const PHOTO_DEFAULT = 3;      // Sekunden
+const PHOTO_MAX = 600;
+const isImg = (c) => c.kind === 'image';
+const hasTrans = (c) => !!(c.trans && c.trans.type && c.trans.type !== 'none');
 
-const clipLen = (c) => (c.end - c.start) / (c.speed || 1);
 const soundLen = (s) => Math.max(0, s.srcEnd - s.srcStart);
-const total = () => S.clips.reduce((a, c) => a + clipLen(c), 0);
-function segments() {
-  let t = 0;
-  return S.clips.map((c) => { const s = { clip: c, t0: t, t1: t + clipLen(c) }; t = s.t1; return s; });
-}
+const total = () => engine.totalLength(S.clips);
+const segments = () => engine.timeline(S.clips);
 function selected() {
   if (!S.sel) return null;
   const arr = S.sel.type === 'clip' ? S.clips : S.sounds;
@@ -101,9 +101,8 @@ function aspect() {
 // ---------- Vorschau ----------
 
 const preview = new Preview($('stageBox'), {
-  segments,
+  clips: () => S.clips,
   sounds: () => S.sounds,
-  total,
   fit: () => (S.fit === 'contain' ? 'contain' : 'cover'),
   filter: cssFilter,
 }, {
@@ -131,7 +130,7 @@ function updateTime(T = preview.T) {
 
 const hist = { past: [], future: [] };
 const snap = () => ({
-  clips: S.clips.map((c) => ({ ...c })),
+  clips: S.clips.map((c) => ({ ...c, trans: c.trans ? { ...c.trans } : null })),
   sounds: S.sounds.map((s) => ({ ...s })),
   format: S.format, fit: S.fit,
 });
@@ -146,7 +145,7 @@ function commit() {
   updateHistBtns();
 }
 function restore(sn) {
-  S.clips = sn.clips.map((c) => ({ ...c }));
+  S.clips = sn.clips.map((c) => ({ ...c, trans: c.trans ? { ...c.trans } : null }));
   S.sounds = sn.sounds.map((s) => ({ ...s }));
   S.format = sn.format; S.fit = sn.fit;
   last = snap();
@@ -182,6 +181,46 @@ function loadMeta(file, url) {
   });
 }
 
+const isImageFile = (f) => (f.type || '').startsWith('image/') || /\.(jpe?g|png|heic|heif|webp|gif|bmp)$/i.test(f.name);
+
+// Foto laden, richtig drehen (EXIF) und als JPEG speichern (HEIC & Co. kann ffmpeg nicht lesen).
+async function loadPhoto(file) {
+  const url0 = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = url0;
+    await img.decode();
+    const w0 = img.naturalWidth, h0 = img.naturalHeight;
+    const k = Math.min(1, 2880 / Math.max(w0, h0));
+    const w = Math.max(2, Math.round(w0 * k / 2) * 2), hh = Math.max(2, Math.round(h0 * k / 2) * 2);
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = hh;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#000'; g.fillRect(0, 0, w, hh);
+    g.drawImage(img, 0, 0, w, hh);
+    const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.93));
+    cv.width = cv.height = 1;
+    if (!blob) return null;
+    const jpg = new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
+    const url = URL.createObjectURL(jpg);
+    const info = { duration: 0, startTime: 0, video: null, audio: null, image: { width: w, height: hh } };
+    const m = { file: jpg, url, info, isVideo: false, isImage: true, duration: PHOTO_MAX, w, h: hh, probe: Promise.resolve(info), thumb: null };
+    // kleines Vorschaubild für die Zeitleiste
+    const tc = document.createElement('canvas');
+    tc.height = 96; tc.width = Math.max(1, Math.round(96 * w / hh));
+    tc.getContext('2d').drawImage(img, 0, 0, tc.width, tc.height);
+    m.thumb = tc.toDataURL('image/jpeg', 0.7);
+    media.set(url, m);
+    return m;
+  } catch (e) {
+    console.error(e);
+    return null;
+  } finally {
+    URL.revokeObjectURL(url0);
+  }
+}
+
 async function addMedia(file) {
   const url = URL.createObjectURL(file);
   const meta = await loadMeta(file, url);
@@ -200,22 +239,51 @@ let adding = 0;
 async function addClips(files) {
   if (!files.length) return;
   adding++;
-  toast(files.length > 1 ? `${files.length} Videos werden geladen …` : 'Video wird geladen …');
+  toast(files.length > 1 ? `${files.length} Dateien werden geladen …` : 'Wird geladen …');
   const first = !S.clips.length;
-  const insertAt = S.sel && S.sel.type === 'clip' ? S.clips.indexOf(selected()) + 1 : S.clips.length;
+  const T0 = preview.T;
+  const selClip = S.sel && S.sel.type === 'clip' ? selected() : null;
   const items = [];
+  const base = { speed: 1, volume: 1, bright: 0, contrast: 0, sat: 0, look: 'none', motion: 'none', fadeIn: false, fadeOut: false, trans: null };
   for (const f of files) {
+    if (isImageFile(f)) {
+      const m = await loadPhoto(f);
+      if (!m) { toast(`„${f.name}“ konnte nicht gelesen werden.`); continue; }
+      items.push({ ...base, id: S.nextId++, url: m.url, kind: 'image', start: 0, end: PHOTO_DEFAULT });
+      continue;
+    }
     const m = await addMedia(f);
     if (!m.duration) { toast(`„${f.name}“ konnte nicht gelesen werden.`); continue; }
-    items.push({ id: S.nextId++, url: m.url, start: 0, end: m.duration, speed: 1, volume: 1, bright: 0, contrast: 0, sat: 0 });
+    items.push({ ...base, id: S.nextId++, url: m.url, kind: 'video', start: 0, end: m.duration });
     thumbs.request(m.url, m.duration, () => drawStrips(m.url));
     m.probe.then(() => { sizeStage(); refreshCopyHint(); });
   }
+  // Wo einfügen? Ausgewählter Clip → dahinter. Abspielkopf mitten im Clip → genau dort (Clip wird geteilt).
+  // Abspielkopf auf einer Clip-Grenze → dort. Sonst ans Ende.
+  let insertAt = S.clips.length;
+  let where = '';
+  if (selClip && S.clips.includes(selClip)) insertAt = S.clips.indexOf(selClip) + 1;
+  else if (S.clips.length && T0 > 0.05 && T0 < total() - 0.05) {
+    const segs = segments();
+    const edge = segs.find((s) => s.i > 0 && Math.abs(s.t0 + s.dIn / 2 - T0) < 0.1);
+    const inside = segs.find((s) => T0 > s.t0 + 0.1 && T0 < s.t1 - 0.1);
+    if (edge) { insertAt = edge.i; where = `bei ${fmt(T0)}`; }
+    else if (inside && items.length) { cutClip(inside, T0); insertAt = inside.i + 1; where = `bei ${fmt(T0)} (Clip geteilt)`; }
+  }
   S.clips.splice(insertAt, 0, ...items);
+  if (where) toast(`Eingefügt ${where}`);
+  if (items.length === 1 && isImg(items[0])) {
+    S.sel = { type: 'clip', id: items[0].id };
+    if (!where) toast('Foto eingefügt. Unter „Dauer“ einstellen, wie lange es zu sehen ist.');
+  }
   adding--;
   commit();
   rebuild();
   if (first) { sizeStage(); preview.seek(0); }
+  else if (items.length) {
+    const seg = segments().find((s) => s.clip === items[0]);
+    if (seg) { preview.seek(seg.t0 + seg.dIn / 2 + 0.01); setScroll(preview.T); }
+  }
 }
 
 async function addSounds(files) {
@@ -270,7 +338,7 @@ function rebuild() {
   for (const [id, r] of ui) if (!ids.has(id)) { r.el.remove(); r.row && r.row.remove(); ui.delete(id); }
   for (const c of S.clips) if (!ui.has(c.id)) ui.set(c.id, buildClip(c));
   for (const s of S.sounds) if (!ui.has(s.id)) ui.set(s.id, buildSound(s));
-  vtrack.replaceChildren(...S.clips.map((c) => ui.get(c.id).el), addClipBtn);
+  vtrack.replaceChildren(...S.clips.map((c) => ui.get(c.id).el), ...S.clips.slice(0, -1).map((c) => ui.get(c.id).tb), addClipBtn);
   strack.replaceChildren(...S.sounds.map((s) => ui.get(s.id).row), addSoundRow);
   // Daten der Elemente aktualisieren (nach Rückgängig sind es neue Objekte)
   for (const c of S.clips) { ui.get(c.id).item = c; drawStrip(c); }
@@ -299,8 +367,10 @@ function buildClip(c) {
   const hl = h('div', { class: 'handle l' });
   const hr = h('div', { class: 'handle r' });
   const el = h('div', { class: 'clip' }, frame, hl, hr);
-  const r = { el, strip, lbl, badges, item: c, tiles: 0 };
+  const tb = h('button', { class: 'trans-btn', 'aria-label': 'Übergang' });
+  const r = { el, strip, lbl, badges, tb, item: c, tiles: 0 };
   el.addEventListener('click', (e) => { e.stopPropagation(); select('clip', r.item.id); });
+  tb.addEventListener('click', (e) => { e.stopPropagation(); openTransition(r.item); });
   hl.addEventListener('pointerdown', (e) => dragClip(e, r, 'l'));
   hr.addEventListener('pointerdown', (e) => dragClip(e, r, 'r'));
   return r;
@@ -330,21 +400,46 @@ function layout() {
   const maxEnd = Math.max(T, ...S.sounds.map((s) => s.at + soundLen(s)));
   content.style.width = Math.ceil(p * 2 + maxEnd * S.pps + 64) + 'px';
   renderRuler(p, maxEnd);
-  for (const seg of segments()) {
+  const selId = S.sel && S.sel.type === 'clip' ? S.sel.id : null;
+  const segs = segments();
+  for (const seg of segs) {
     const r = ui.get(seg.clip.id);
     const c = seg.clip;
-    const sp = c.speed || 1;
+    const sp = isImg(c) ? 1 : (c.speed || 1);
     const m = media.get(c.url);
-    r.el.style.left = (p + seg.t0 * S.pps) + 'px';
-    r.el.style.width = Math.max(4, (seg.t1 - seg.t0) * S.pps) + 'px';
-    r.strip.style.width = ((m ? m.duration : c.end) / sp * S.pps) + 'px';
-    r.strip.style.transform = `translateX(${-(c.start / sp) * S.pps}px)`;
-    r.lbl.textContent = fmt(seg.t1 - seg.t0);
-    const b = [];
-    if (sp !== 1) b.push(`${sp}×`);
-    if (c.volume === 0) b.push('stumm');
-    if (engine.isAdjusted(c)) b.push('Farbe');
-    r.badges.replaceChildren(...b.map((t) => h('span', {}, t)));
+    // Bei Übergängen überlappen Clips; der Block endet in der Mitte des Übergangs.
+    const a = seg.t0 + seg.dIn / 2;
+    const b = seg.t1 - seg.dOut / 2;
+    r.el.style.left = (p + a * S.pps) + 'px';
+    r.el.style.width = Math.max(4, (b - a) * S.pps) + 'px';
+    if (isImg(c)) {
+      r.strip.className = 'strip photo';
+      if (m && m.thumb && r.tiles !== -1) { r.strip.style.backgroundImage = `url(${m.thumb})`; r.tiles = -1; }
+      r.strip.style.width = '';
+      r.strip.style.transform = '';
+    } else {
+      r.strip.style.width = ((m ? m.duration : c.end) / sp * S.pps) + 'px';
+      r.strip.style.transform = `translateX(${-(c.start / sp + seg.dIn / 2) * S.pps}px)`;
+    }
+    r.lbl.textContent = fmt(seg.len);
+    const bd = [];
+    if (isImg(c)) bd.push('Foto');
+    if (sp !== 1) bd.push(`${sp}×`);
+    if (c.volume === 0 && !isImg(c)) bd.push('stumm');
+    if (engine.isAdjusted(c)) bd.push('Farbe');
+    const look = engine.LOOKS.find((l) => l[0] === c.look);
+    if (look && look[0] !== 'none') bd.push(look[1]);
+    if (c.motion === 'in' || c.motion === 'out') bd.push('Zoom');
+    if (c.fadeIn || c.fadeOut) bd.push('Blende');
+    r.badges.replaceChildren(...bd.map((t) => h('span', {}, t)));
+    // Übergangs-Knopf am Ende dieses Clips
+    if (seg.i < segs.length - 1) {
+      const set = hasTrans(c);
+      r.tb.style.left = (p + b * S.pps) + 'px';
+      r.tb.classList.toggle('set', set);
+      r.tb.classList.toggle('hide', selId === c.id || selId === segs[seg.i + 1].clip.id);
+      r.tb.innerHTML = icon(set ? 'trans' : 'join', 15);
+    }
   }
   addClipBtn.style.left = (p + T * S.pps + 10) + 'px';
   for (const s of S.sounds) {
@@ -372,6 +467,7 @@ function renderRuler(p, maxEnd) {
 
 function drawStrip(c) {
   const r = ui.get(c.id);
+  if (isImg(c)) return;
   const th = thumbs.get(c.url);
   if (!r || !th) return;
   const n = th.frames.filter(Boolean).length;
@@ -401,11 +497,15 @@ function dragClip(e, r, side) {
   preview.pause();
   const x0 = e.clientX;
   const o = { start: c.start, end: c.end };
-  const sp = c.speed || 1;
+  const sp = isImg(c) ? 1 : (c.speed || 1);
   const minLen = 0.1 * sp;
   const move = (ev) => {
     const dt = ((ev.clientX - x0) / S.pps) * sp;
-    if (side === 'l') {
+    if (isImg(c)) {
+      // Foto: beide Griffe ändern nur die Anzeigedauer
+      c.start = 0;
+      c.end = clamp(side === 'l' ? o.end - dt : o.end + dt, 0.3, PHOTO_MAX);
+    } else if (side === 'l') {
       c.start = clamp(o.start + dt, 0, c.end - minLen);
       preview.showSource(c, c.start);
     } else {
@@ -503,6 +603,11 @@ function deselect() { S.sel = null; renderSelection(); renderToolbar(); }
 
 function renderSelection() {
   for (const [id, r] of ui) r.el.classList.toggle('sel', !!S.sel && S.sel.id === id);
+  const selId = S.sel && S.sel.type === 'clip' ? S.sel.id : null;
+  S.clips.forEach((c, i) => {
+    const r = ui.get(c.id);
+    if (r && r.tb) r.tb.classList.toggle('hide', selId === c.id || (!!S.clips[i + 1] && selId === S.clips[i + 1].id));
+  });
 }
 
 function tool(name, label, fn, opts = {}) {
@@ -515,7 +620,7 @@ function renderToolbar() {
   let tools;
   if (!it) {
     tools = [
-      tool('video', 'Video', () => $('fileClips').click()),
+      tool('media', 'Video/Foto', () => $('fileClips').click()),
       tool('music', 'Ton', () => $('fileSounds').click()),
       tool('split', 'Teilen', () => splitAt(preview.T), { disabled: !S.clips.length }),
       tool('format', 'Format', openFormat),
@@ -523,17 +628,22 @@ function renderToolbar() {
     ];
   } else if (S.sel.type === 'clip') {
     const i = S.clips.indexOf(it);
+    const last = i === S.clips.length - 1;
     tools = [
       tool('back', '', deselect, { back: true }),
       tool('split', 'Teilen', () => splitAt(preview.T)),
-      tool(it.volume === 0 ? 'mute' : 'volume', 'Lautstärke', () => openVolume(it)),
-      tool('speed', 'Tempo', () => openSpeed(it)),
+      isImg(it) ? tool('clock', 'Dauer', () => openDuration(it)) : null,
+      tool('trans', 'Übergang', () => openTransition(last ? S.clips[i - 1] : it), { disabled: S.clips.length < 2, on: hasTrans(it) }),
+      tool('filter', 'Filter', () => openFilter(it), { on: it.look && it.look !== 'none' }),
+      tool('effect', 'Effekte', () => openEffects(it), { on: (it.motion && it.motion !== 'none') || it.fadeIn || it.fadeOut }),
       tool('adjust', 'Anpassen', () => openAdjust(it)),
+      isImg(it) ? null : tool(it.volume === 0 ? 'mute' : 'volume', 'Lautstärke', () => openVolume(it)),
+      isImg(it) ? null : tool('speed', 'Tempo', () => openSpeed(it)),
       tool('moveL', 'Nach vorne', () => moveClip(it, -1), { disabled: i === 0 }),
-      tool('moveR', 'Nach hinten', () => moveClip(it, 1), { disabled: i === S.clips.length - 1 }),
+      tool('moveR', 'Nach hinten', () => moveClip(it, 1), { disabled: last }),
       tool('copy', 'Duplizieren', () => duplicate(it)),
       tool('trash', 'Löschen', () => removeSel()),
-    ];
+    ].filter(Boolean);
   } else {
     tools = [
       tool('back', '', deselect, { back: true }),
@@ -562,14 +672,32 @@ function splitAt(T) {
   }
   const seg = segments().find((x) => T > x.t0 + 0.05 && T < x.t1 - 0.05);
   if (!seg) { toast('Abspielkopf mitten in einen Clip stellen, dann „Teilen“.'); return; }
-  const c = seg.clip;
-  const cut = c.start + (T - seg.t0) * (c.speed || 1);
-  const n = { ...c, id: S.nextId++, start: cut };
-  c.end = cut;
-  S.clips.splice(S.clips.indexOf(c) + 1, 0, n);
+  const n = cutClip(seg, T);
   S.sel = { type: 'clip', id: n.id };
   commit(); rebuild();
   preview.seek(T);
+}
+
+// Teilt den Clip eines Segments bei T, gibt den hinteren Teil zurück (ohne commit)
+function cutClip(seg, T) {
+  const c = seg.clip;
+  let n;
+  if (isImg(c)) {
+    const local = T - seg.t0;
+    n = { ...c, id: S.nextId++, start: 0, end: seg.len - local };
+    c.end = local;
+  } else {
+    const cut = c.start + (T - seg.t0) * (c.speed || 1);
+    n = { ...c, id: S.nextId++, start: cut };
+    c.end = cut;
+  }
+  // Übergang und Ausblenden gehören zum hinteren Teil, Einblenden zum vorderen
+  n.trans = c.trans ? { ...c.trans } : null;
+  c.trans = null;
+  n.fadeIn = false;
+  c.fadeOut = false;
+  S.clips.splice(S.clips.indexOf(c) + 1, 0, n);
+  return n;
 }
 
 function moveClip(c, dir) {
@@ -584,7 +712,7 @@ function moveClip(c, dir) {
 
 function duplicate(it) {
   if (S.sel.type === 'clip') {
-    const n = { ...it, id: S.nextId++ };
+    const n = { ...it, id: S.nextId++, trans: it.trans ? { ...it.trans } : null };
     S.clips.splice(S.clips.indexOf(it) + 1, 0, n);
     S.sel = { type: 'clip', id: n.id };
   } else {
@@ -703,6 +831,131 @@ function openAdjust(c) {
   });
 }
 
+// Kleines Vorschaubild eines Clips (für Filter-Auswahl)
+function clipThumb(c) {
+  const m = media.get(c.url);
+  if (m && m.thumb) return m.thumb;
+  const th = thumbs.get(c.url);
+  if (!th) return '';
+  const i = Math.min(th.frames.length - 1, Math.max(0, Math.round(((c.start + c.end) / 2) / th.interval)));
+  return th.frames[i] || th.frames.find(Boolean) || '';
+}
+
+// Übergang nach Clip c (zum nächsten Clip)
+function openTransition(c) {
+  if (!c) return;
+  const i = S.clips.indexOf(c);
+  if (i < 0 || i >= S.clips.length - 1) return;
+  const showAround = () => {
+    const seg = segments()[i];
+    const d = seg.dOut;
+    const mid = seg.t1 - d / 2;
+    preview.loop = false;
+    preview.T = Math.max(0, mid - d / 2 - 0.8);
+    preview.play({ a: preview.T, b: Math.min(total(), mid + d / 2 + 0.8) });
+  };
+  openSheet(`Übergang (Clip ${i + 1} → ${i + 2})`, (b) => {
+    const chips = h('div', { class: 'chips' });
+    const cur = () => (c.trans && c.trans.type) || 'none';
+    const dur = () => (c.trans && c.trans.dur) || 0.5;
+    const sl = slider('Dauer', {
+      min: 0.2, max: 2, step: 0.1,
+      get: dur,
+      set: (v) => { c.trans = { type: cur() === 'none' ? 'fade' : cur(), dur: v }; render(); layout(); updateTime(); },
+      show: (v) => v.toFixed(1).replace('.', ',') + ' s',
+    });
+    const render = () => chips.replaceChildren(...engine.TRANSITIONS.map(([k, l]) => h('button', {
+      class: 'chip' + (cur() === k ? ' on' : ''),
+      onclick: () => {
+        c.trans = k === 'none' ? null : { type: k, dur: dur() };
+        render(); layout(); updateTime(); commit(); refreshCopyHint();
+        if (k !== 'none') showAround(); else preview.refresh();
+      },
+    }, l)));
+    render();
+    sl.querySelector('input').addEventListener('change', () => { if (cur() !== 'none') showAround(); });
+    const all = h('button', { class: 'btn', onclick: () => {
+      for (let j = 0; j < S.clips.length - 1; j++) S.clips[j].trans = c.trans ? { ...c.trans } : null;
+      commit(); layout(); updateTime(); toast(c.trans ? 'Übergang zwischen allen Clips gesetzt' : 'Alle Übergänge entfernt');
+    } }, 'Auf alle anwenden');
+    b.append(chips, sl, h('div', { class: 'row' }, all),
+      h('p', { class: 'muted' }, 'Bei einem Übergang überlappen sich die beiden Clips kurz, das Video wird dadurch etwas kürzer.'));
+  });
+}
+
+function openFilter(c) {
+  openSheet('Filter', (b) => {
+    const chips = h('div', { class: 'chips' });
+    const src = clipThumb(c);
+    const render = () => chips.replaceChildren(...engine.LOOKS.map(([k, l, , css]) => h('button', {
+      class: 'chip big' + ((c.look || 'none') === k ? ' on' : ''),
+      onclick: () => { c.look = k; render(); preview.refresh(); commit(); layout(); refreshCopyHint(); },
+    }, h('span', { class: 'sw', style: `${src ? `background-image:url(${src});` : ''}filter:${css || 'none'}` }), l)));
+    render();
+    const all = h('button', { class: 'btn', onclick: () => {
+      for (const x of S.clips) x.look = c.look;
+      preview.refresh(); commit(); layout(); toast('Filter auf alle Clips angewendet');
+    } }, 'Auf alle Clips');
+    b.append(chips, h('div', { class: 'row' }, all),
+      h('p', { class: 'muted' }, 'Die Vorschau ist eine Annäherung an das fertige Video.'));
+  });
+}
+
+function openEffects(c) {
+  openSheet('Effekte', (b) => {
+    const mot = h('div', { class: 'chips' });
+    const fades = h('div', { class: 'chips' });
+    const seg = () => segments().find((s) => s.clip === c);
+    const play = () => { const s = seg(); if (!s) return; preview.loop = false; preview.T = s.t0; preview.play({ a: s.t0, b: s.t1 }); };
+    const render = () => {
+      mot.replaceChildren(...[['none', 'Keine'], ['in', 'Zoom rein'], ['out', 'Zoom raus']].map(([k, l]) => h('button', {
+        class: 'chip' + ((c.motion || 'none') === k ? ' on' : ''),
+        onclick: () => { c.motion = k; render(); commit(); layout(); refreshCopyHint(); if (k !== 'none') play(); else preview.refresh(); },
+      }, l)));
+      fades.replaceChildren(
+        h('button', { class: 'chip' + (c.fadeIn ? ' on' : ''), onclick: () => { c.fadeIn = !c.fadeIn; render(); commit(); layout(); refreshCopyHint(); if (c.fadeIn) play(); else preview.refresh(); } }, 'Einblenden (aus Schwarz)'),
+        h('button', { class: 'chip' + (c.fadeOut ? ' on' : ''), onclick: () => { c.fadeOut = !c.fadeOut; render(); commit(); layout(); refreshCopyHint(); if (c.fadeOut) play(); else preview.refresh(); } }, 'Ausblenden (zu Schwarz)'),
+      );
+    };
+    render();
+    b.append(h('p', { class: 'muted' }, 'Bewegung (langsamer Zoom, gut für Fotos):'), mot,
+      h('p', { class: 'muted' }, 'Blende am Anfang bzw. Ende dieses Clips (gilt nur, wo kein Übergang ist):'), fades);
+  });
+}
+
+function openDuration(c) {
+  openSheet('Foto-Dauer', (b) => {
+    const chips = h('div', { class: 'chips' });
+    const setLen = (v) => { c.start = 0; c.end = clamp(v, 0.3, PHOTO_MAX); layout(); updateTime(); preview.refresh(); };
+    const sl = slider('Dauer', {
+      min: 0.5, max: 30, step: 0.1,
+      get: () => Math.min(30, c.end - c.start),
+      set: (v) => { setLen(v); render(); },
+      show: () => fmtDur(c.end - c.start),
+    });
+    const render = () => chips.replaceChildren(...[1, 2, 3, 5, 8, 10, 15].map((s) => h('button', {
+      class: 'chip' + (Math.abs(c.end - c.start - s) < 0.05 ? ' on' : ''),
+      onclick: () => { setLen(s); sl.sync(); render(); commit(); },
+    }, `${s} s`)));
+    render();
+    const toSound = h('button', { class: 'btn accent', onclick: () => {
+      const seg = segments().find((s) => s.clip === c);
+      const soundEnd = Math.max(0, ...S.sounds.map((s) => s.at + soundLen(s)));
+      if (!S.sounds.length || !seg) { toast('Zuerst einen Ton (z. B. Musik) hinzufügen.'); return; }
+      const want = seg.len + (soundEnd - total());
+      if (want < 0.3) { toast('Der Ton endet schon vor diesem Foto.'); return; }
+      setLen(want); sl.sync(); render(); commit();
+      toast(`Foto läuft jetzt ${fmtDur(want)}, bis der Ton endet`);
+    } }, 'So lang wie der Ton');
+    b.append(chips, sl, h('div', { class: 'row' }, toSound),
+      h('p', { class: 'muted' }, '„So lang wie der Ton“ verlängert das Foto, bis die Musik zu Ende ist. Länger als 30 s geht auch, indem du den Griff in der Zeitleiste ziehst.'));
+  });
+}
+
+function fmtDur(s) {
+  return s < 60 ? `${s.toFixed(1).replace('.', ',')} s` : fmt(s);
+}
+
 function openFormat() {
   openSheet('Format', (b) => {
     const chips = h('div', { class: 'chips' });
@@ -735,7 +988,11 @@ function projectForEngine() {
     fit: S.fit,
     clips: S.clips.map((c) => {
       const m = media.get(c.url);
-      return { file: m.file, info: m.info, start: c.start, end: c.end, volume: c.volume, speed: c.speed, bright: c.bright, contrast: c.contrast, sat: c.sat };
+      return {
+        kind: c.kind, file: m.file, info: m.info, start: c.start, end: c.end, volume: c.volume, speed: c.speed,
+        bright: c.bright, contrast: c.contrast, sat: c.sat, look: c.look, motion: c.motion,
+        fadeIn: c.fadeIn, fadeOut: c.fadeOut, trans: c.trans ? { ...c.trans } : null,
+      };
     }),
     sounds: S.sounds.map((s) => {
       const m = media.get(s.url);

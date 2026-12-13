@@ -53,8 +53,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* Vorschau */
 .stage { position: relative; display: grid; place-items: center; background: #000; min-height: 0; overflow: hidden; }
 .stage-box { position: relative; background: #000; overflow: hidden; }
-.pv { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; pointer-events: none; background: #000; }
-.pv.on { opacity: 1; }
+.pv { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none; pointer-events: none; transform-origin: 50% 50%; will-change: transform, opacity; }
+.pv-flash { position: absolute; inset: 0; opacity: 0; pointer-events: none; z-index: 900; background: #000; }
 .stage-empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 20px; text-align: center; }
 .stage-empty p { max-width: 340px; font-size: 12px; color: var(--muted); margin: 0; }
 .big-add {
@@ -116,6 +116,16 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .handle.l { left: -21px; border-radius: 7px 0 0 7px; }
 .handle.r { right: -21px; border-radius: 0 7px 7px 0; }
 .sel .handle { display: block; }
+.strip.photo { right: 0; background-size: auto 100%; background-repeat: repeat-x; background-position: left center; }
+.trans-btn {
+  position: absolute; top: 17px; width: 26px; height: 26px; margin-left: -13px; z-index: 4;
+  border: 0; border-radius: 6px; background: var(--text); color: #000; display: grid; place-items: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .5); padding: 0;
+}
+.trans-btn.set { background: var(--accent); color: #fff; }
+.trans-btn.hide { display: none; }
+.chip.big { min-width: 76px; padding: 10px 8px 8px; display: grid; justify-items: center; gap: 5px; }
+.chip .sw { width: 54px; height: 38px; border-radius: 6px; background-size: cover; background-position: center; background-color: #333; }
 .add-clip {
   position: absolute; top: 10px; width: 40px; height: 40px; border-radius: 10px; border: 0;
   background: var(--text); color: #000; display: grid; place-items: center;
