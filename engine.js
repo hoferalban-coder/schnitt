@@ -198,6 +198,45 @@ export function copyCompatibility(clips) {
   return { ok: true };
 }
 
+export function isAdjusted(c) {
+  return Math.abs(c.bright || 0) > 0.005 || Math.abs(c.contrast || 0) > 0.005 || Math.abs(c.sat || 0) > 0.005;
+}
+
+// Geht der verlustfreie Export für dieses Projekt?
+export function canCopy(project) {
+  const { clips } = project;
+  if (project.format && project.format !== 'original') return { ok: false, reason: 'Das Format wurde geändert (z. B. 9:16). Dafür muss neu berechnet werden.' };
+  for (let i = 0; i < clips.length; i++) {
+    if ((clips[i].speed || 1) !== 1) return { ok: false, reason: `Clip ${i + 1} hat ein anderes Tempo. Dafür muss neu berechnet werden.` };
+    if (isAdjusted(clips[i])) return { ok: false, reason: `Clip ${i + 1} hat Farb-Anpassungen. Dafür muss neu berechnet werden.` };
+  }
+  return copyCompatibility(clips);
+}
+
+const ASPECTS = { '9:16': 9 / 16, '16:9': 16 / 9, '1:1': 1, '4:5': 4 / 5 };
+
+// Ausgabegröße für „Neu berechnen“
+export function outputSize(project, resolution) {
+  const v0 = project.clips[0].info.video;
+  const srcShort = Math.min(v0.displayWidth, v0.displayHeight);
+  let ar = ASPECTS[project.format] || v0.displayWidth / v0.displayHeight;
+  const wantShort = resolution === '720' ? 720 : resolution === 'original' ? srcShort : 1080;
+  const short = Math.min(wantShort, Math.max(srcShort, 360));
+  let W, H;
+  if (ar >= 1) { H = short; W = short * ar; } else { W = short; H = short / ar; }
+  const fps = Math.min(60, Math.max(24, Math.round(v0.fps || 30)));
+  return { W: even(W), H: even(H), fps };
+}
+
+function atempo(sp) {
+  const f = [];
+  let r = sp;
+  while (r < 0.5) { f.push('atempo=0.5'); r /= 0.5; }
+  while (r > 2) { f.push('atempo=2'); r /= 2; }
+  f.push(`atempo=${num(r, 4)}`);
+  return f;
+}
+
 // ---------- Ton-Mischung ----------
 
 function soundChains(sounds, firstInputIndex, total) {
@@ -263,7 +302,7 @@ async function exportNow(project, opts) {
     let volumes = []; // [{a, b, v}] auf der Zeitachse (nur im Kopier-Modus nötig)
 
     if (opts.mode === 'copy') {
-      const comp = copyCompatibility(clips);
+      const comp = canCopy(project);
       if (!comp.ok) throw new Error(comp.reason);
       videoCodec = clips[0].info.video.codec;
       clipAudio = !!clips[0].info.audio;
@@ -288,25 +327,31 @@ async function exportNow(project, opts) {
       }
     } else {
       // Neu berechnen: jeden Clip auf ein einheitliches Format bringen
-      const v0 = clips[0].info.video;
-      let W = v0.displayWidth, H = v0.displayHeight;
-      if (opts.resolution === '1080') {
-        const short = Math.min(W, H);
-        if (short > 1080) { const k = 1080 / short; W *= k; H *= k; }
-      }
-      W = even(W); H = even(H);
-      const fps = Math.min(60, Math.max(24, Math.round(v0.fps || 30)));
+      const { W, H, fps } = outputSize(project, opts.resolution);
+      const fit = project.fit === 'contain' ? 'contain' : 'cover';
       for (let i = 0; i < clips.length; i++) {
         const c = clips[i];
-        const d = c.end - c.start;
+        const sp = c.speed || 1;
+        const srcLen = c.end - c.start;
+        const d = srcLen / sp;
         const seg = `/seg${i}.mp4`;
         temp.push(seg);
-        const args = ['-ss', num(c.start), '-i', clipPaths[i]];
+        const args = ['-ss', num(c.start), '-t', num(srcLen), '-i', clipPaths[i]];
         let aIn = '0:a';
-        if (!c.info.audio) { args.push('-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo'); aIn = '1:a'; }
-        const vf = `[0:v]scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=${fps},format=yuv420p[v]`;
-        const af = `[${aIn}]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=${num(c.volume, 2)}[a]`;
-        args.push('-t', num(d), '-filter_complex', `${vf};${af}`, '-map', '[v]', '-map', '[a]',
+        if (!c.info.audio) { args.push('-f', 'lavfi', '-t', num(d), '-i', 'anullsrc=r=48000:cl=stereo'); aIn = '1:a'; }
+        const v = ['setpts=PTS-STARTPTS'];
+        if (sp !== 1) v.push(`setpts=PTS/${num(sp, 4)}`);
+        if (fit === 'cover') v.push(`scale=${W}:${H}:force_original_aspect_ratio=increase`, `crop=${W}:${H}`);
+        else v.push(`scale=${W}:${H}:force_original_aspect_ratio=decrease`, `pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black`);
+        v.push('setsar=1');
+        if (isAdjusted(c)) v.push(`eq=brightness=${num((c.bright || 0) * 0.15, 4)}:contrast=${num(1 + (c.contrast || 0) * 0.5, 4)}:saturation=${num(1 + (c.sat || 0), 4)}`);
+        v.push(`fps=${fps}`, 'format=yuv420p');
+        const a = ['asetpts=PTS-STARTPTS'];
+        if (sp !== 1 && c.info.audio) a.push(...atempo(sp));
+        a.push('aresample=48000', 'aformat=sample_rates=48000:channel_layouts=stereo', `volume=${num(c.volume, 2)}`);
+        const vf = `[0:v]${v.join(',')}[v]`;
+        const af = `[${aIn}]${a.join(',')}[a]`;
+        args.push('-filter_complex', `${vf};${af}`, '-map', '[v]', '-map', '[a]', '-t', num(d),
           '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p',
           '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', seg);
         listeners.progress = null;

@@ -2,10 +2,10 @@
 <html lang="de">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
   <title>Schnitt</title>
   <meta name="description" content="Videos schneiden, zusammenfügen und vertonen – direkt im Browser, ohne Qualitätsverlust.">
-  <meta name="theme-color" content="#111418">
+  <meta name="theme-color" content="#0e0f12">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -16,91 +16,62 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="top">
-    <h1>Schnitt</h1>
-    <span id="engine" class="engine">Engine: nicht geladen</span>
-  </header>
+  <div class="app">
+    <header class="top">
+      <span class="brand">Schnitt</span>
+      <span class="top-right">
+        <button id="formatBtn" class="pill">Original</button>
+        <button id="exportBtn" class="pill accent">Exportieren</button>
+      </span>
+    </header>
 
-  <main>
-    <p id="hint" class="hint">
-      <b>Tipp iPhone:</b> Für volle Qualität die Videos über <i>„Datei auswählen“</i> laden (vorher in der Fotos-App „In Dateien sichern“).
-      Über die Fotomediathek kann iOS Videos verkleinern.
-      <button id="hintClose" class="link">Ok</button>
-    </p>
-
-    <section>
-      <div class="sec-head">
-        <h2>Clips</h2>
-        <label class="btn primary">
-          + Videos
-          <input id="addClips" type="file" accept="video/*,.mov,.mp4,.m4v" multiple hidden>
-        </label>
+    <div id="stage" class="stage">
+      <div id="stageBox" class="stage-box"></div>
+      <div id="stageEmpty" class="stage-empty">
+        <button id="emptyAdd" class="big-add"><span data-icon="plus"></span>Videos hinzufügen</button>
+        <p>Tipp iPhone: Für volle Qualität über <b>„Datei auswählen“</b> laden (Video vorher in Fotos → Teilen → „In Dateien sichern“). Über die Fotomediathek kann iOS Videos verkleinern.</p>
       </div>
-      <p class="empty" id="clipsEmpty">Füge Videos hinzu. Sie werden in dieser Reihenfolge aneinandergehängt.</p>
-      <div id="clips" class="list"></div>
-    </section>
+    </div>
 
-    <section>
-      <div class="sec-head">
-        <h2>Musik &amp; Sounds</h2>
-        <label class="btn">
-          + Ton
-          <input id="addSounds" type="file" accept="audio/*,video/*,.mp3,.m4a,.wav,.aac,.mov,.mp4" multiple hidden>
-        </label>
-      </div>
-      <p class="empty" id="soundsEmpty">Song, Soundeffekt oder Bildschirmaufnahme – bei Videos wird nur der Ton genommen.</p>
-      <div id="sounds" class="list"></div>
-    </section>
+    <div class="controls">
+      <span id="time" class="time">0:00.0 / 0:00.0</span>
+      <button id="playBtn" class="play" aria-label="Abspielen"></button>
+      <span class="ctl-right">
+        <button id="undoBtn" class="ctl" aria-label="Rückgängig"></button>
+        <button id="redoBtn" class="ctl" aria-label="Wiederholen"></button>
+        <button id="loopBtn" class="ctl" aria-label="Schleife"></button>
+      </span>
+    </div>
 
-    <section id="timelineSec" hidden>
-      <div class="sec-head"><h2>Übersicht</h2><span id="total" class="muted"></span></div>
-      <div id="timeline" class="timeline"></div>
-    </section>
-
-    <section id="exportSec" hidden>
-      <h2>Exportieren</h2>
-      <label class="mode">
-        <input type="radio" name="mode" value="copy" checked>
-        <span><b>Original-Qualität</b> – kein Qualitätsverlust, sehr schnell. Der Anfang eines Schnitts springt auf das nächste Schlüsselbild davor (meist unter 1 s).</span>
-      </label>
-      <p id="copyWarn" class="warn" hidden></p>
-      <label class="mode">
-        <input type="radio" name="mode" value="encode">
-        <span><b>Neu berechnen</b> – Schnitte auf das Bild genau, verschiedene Videos mischbar (z. B. GoPro + Bildschirmaufnahme). Dauert am Handy deutlich länger.</span>
-      </label>
-      <div id="resRow" class="row" hidden>
-        <span>Auflösung</span>
-        <select id="resolution">
-          <option value="1080">1080p (empfohlen, schneller)</option>
-          <option value="original">Original</option>
-        </select>
-      </div>
-      <button id="exportBtn" class="btn primary wide">Video erstellen</button>
-
-      <div id="progress" class="progress" hidden>
-        <div class="p-text"><span id="pStep">…</span><span id="pPct"></span></div>
-        <div class="bar"><div id="pBar"></div></div>
-        <button id="cancelBtn" class="btn small">Abbrechen</button>
-      </div>
-
-      <div id="result" class="result" hidden>
-        <video id="resultVideo" controls playsinline></video>
-        <p id="resultInfo" class="muted"></p>
-        <ul id="resultNotes" class="notes"></ul>
-        <div class="row gap">
-          <button id="shareBtn" class="btn primary">Teilen / In Fotos sichern</button>
-          <a id="downloadBtn" class="btn" download>Herunterladen</a>
+    <div id="tl" class="tl">
+      <div id="tlScroll" class="tl-scroll">
+        <div id="tlContent" class="tl-content">
+          <div id="ruler" class="ruler"></div>
+          <div id="vtrack" class="vtrack"></div>
+          <div id="strack" class="strack"></div>
         </div>
       </div>
+      <div class="playhead"></div>
+      <div class="zoom">
+        <button id="zoomOut" class="ctl small" aria-label="Verkleinern"></button>
+        <button id="zoomIn" class="ctl small" aria-label="Vergrößern"></button>
+      </div>
+    </div>
 
-      <details class="log">
-        <summary>Details (Log)</summary>
-        <pre id="log"></pre>
-      </details>
-    </section>
-  </main>
+    <nav id="toolbar" class="toolbar"></nav>
+  </div>
 
-  <footer class="foot muted">Alles passiert auf deinem Gerät, nichts wird hochgeladen.</footer>
+  <div id="sheetBg" class="sheet-bg" hidden></div>
+  <section id="sheet" class="sheet" aria-hidden="true">
+    <div class="sheet-head">
+      <span id="sheetTitle"></span>
+      <button id="sheetClose" class="ctl" aria-label="Fertig"></button>
+    </div>
+    <div id="sheetBody" class="sheet-body"></div>
+  </section>
+
+  <input id="fileClips" type="file" accept="video/*,.mov,.mp4,.m4v" multiple hidden>
+  <input id="fileSounds" type="file" accept="audio/*,video/*,.mp3,.m4a,.wav,.aac,.mov,.mp4" multiple hidden>
 
   <script type="module" src="app.js"></script>
 </body>

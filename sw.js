@@ -1,6 +1,6 @@
 // Service Worker: macht die App offline nutzbar (auch die 32-MB-Engine wird nur einmal geladen).
-const CACHE = 'schnitt-v1';
-const SHELL = ['./', './index.html', './style.css', './app.js', './engine.js', './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png'];
+const CACHE = 'schnitt-v2';
+const SHELL = ['./', './index.html', './style.css', './app.js', './engine.js', './preview.js', './thumbs.js', './icons.js', './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
