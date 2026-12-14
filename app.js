@@ -1,9 +1,9 @@
 // app.js – Schnitt-App im Stil klassischer Handy-Schnittprogramme
 // Versionsnummer (?v=…) in allen Importen, in index.html und sw.js gleich halten → nie alte und neue Dateien gemischt.
-import * as engine from './engine.js?v=3';
-import * as thumbs from './thumbs.js?v=3';
-import { Preview } from './preview.js?v=3';
-import { icon } from './icons.js?v=3';
+import * as engine from './engine.js?v=4';
+import * as thumbs from './thumbs.js?v=4';
+import { Preview } from './preview.js?v=4';
+import { icon } from './icons.js?v=4';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -106,6 +106,7 @@ const preview = new Preview($('stageBox'), {
   sounds: () => S.sounds,
   fit: () => (S.fit === 'contain' ? 'contain' : 'cover'),
   filter: cssFilter,
+  thumb: (clip, t) => thumbs.frameAt(clip.url, t),
 }, {
   onTime: (T) => { updateTime(T); followScroll(T); },
   onPlay: (p) => { $('playBtn').innerHTML = icon(p ? 'pause' : 'play', 22); },
@@ -328,9 +329,17 @@ scrollEl.addEventListener('scroll', () => {
   if (Math.abs(scrollEl.scrollLeft - lastProgScroll) < 1.5) return;
   lastProgScroll = -1;
   userScrollAt = performance.now();
-  if (preview.playing) preview.pause();
-  preview.seek(scrollEl.scrollLeft / S.pps);
+  // Wischen: Vorschau zeigt sofort das Bild an dieser Stelle (wie bei CapCut)
+  preview.scrub(scrollEl.scrollLeft / S.pps);
 }, { passive: true });
+
+// Vorschaubilder nur erzeugen, wenn gerade nicht abgespielt oder gewischt wird
+thumbs.setBusy(() => preview.playing || preview.scrubbing);
+
+// iPhone: Videos zeigen erst nach einer Berührung Bilder → beim ersten Tippen/Wischen freischalten
+const unlockOnTouch = () => { if (S.clips.length || S.sounds.length) preview.unlock(); };
+document.addEventListener('touchend', unlockOnTouch, { passive: true });
+document.addEventListener('click', unlockOnTouch, { passive: true });
 
 function rebuild() {
   const vtrack = $('vtrack');

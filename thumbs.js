@@ -2,6 +2,25 @@
 
 const store = new Map(); // url -> { interval, duration, frames: [], listeners: Set, done }
 let queue = Promise.resolve();
+let busy = () => false;
+
+// Während Abspielen/Wischen keine Vorschaubilder erzeugen (sonst stockt die Vorschau am Handy).
+export function setBusy(fn) { busy = fn; }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitIdle() { while (busy()) await sleep(250); }
+
+// Vorschaubild, das am nächsten an Zeitpunkt t liegt
+export function frameAt(url, t) {
+  const e = store.get(url);
+  if (!e || !e.frames.length) return '';
+  const i = Math.max(0, Math.min(e.frames.length - 1, Math.round((t - 0.01) / e.interval)));
+  if (e.frames[i]) return e.frames[i];
+  for (let d = 1; d < e.frames.length; d++) {
+    if (e.frames[i - d]) return e.frames[i - d];
+    if (e.frames[i + d]) return e.frames[i + d];
+  }
+  return '';
+}
 
 export function get(url) { return store.get(url) || null; }
 
@@ -38,6 +57,7 @@ async function generate(url, e) {
   v.setAttribute('playsinline', '');
   v.setAttribute('muted', '');
   v.preload = 'auto';
+  await waitIdle();
   v.src = url;
   // iOS lädt Bilder erst nach play(); stumm ist das ohne Tippen erlaubt.
   const loaded = once(v, 'loadeddata', 10000);
@@ -53,6 +73,7 @@ async function generate(url, e) {
   const n = Math.max(1, Math.ceil(e.duration / e.interval));
   for (let i = 0; i < n; i++) {
     const t = Math.min(Math.max(0.01, e.duration - 0.05), i * e.interval + 0.01);
+    await waitIdle();
     const seeked = once(v, 'seeked', 5000);
     v.currentTime = t;
     if (!(await seeked)) break;

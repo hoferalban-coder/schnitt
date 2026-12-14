@@ -1,6 +1,6 @@
 // Service Worker: macht die App offline nutzbar (auch die 32-MB-Engine wird nur einmal geladen).
-const CACHE = 'schnitt-v3';
-const V = '?v=3'; // gleich wie in index.html und den Importen
+const CACHE = 'schnitt-v4';
+const V = '?v=4'; // gleich wie in index.html und den Importen
 const SHELL = ['./', './index.html', './style.css' + V, './app.js' + V, './engine.js' + V, './preview.js' + V, './thumbs.js' + V, './icons.js' + V, './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
